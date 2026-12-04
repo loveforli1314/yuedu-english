@@ -1,0 +1,32 @@
+{
+  "name": "yuedu-english",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "悦读英语 — PDF 精读 + 划词 AI 解析 + 单词本 + 学习计划",
+  "scripts": {
+    "dev": "node scripts/sync-pdfjs-assets.mjs && vite",
+    "build": "node scripts/sync-pdfjs-assets.mjs && vite build && node scripts/copy-books.mjs",
+    "start": "node server/index.js",
+    "serve": "npm run build && node server/index.js",
+    "android": "npm run build && npx cap sync android",
+    "android:open": "npm run android && npx cap open android",
+    "apk": "npm run android && node scripts/apk.mjs",
+    "apk:release": "npm run android && node scripts/apk.mjs release",
+    "postinstall": "node scripts/sync-pdfjs-assets.mjs"
+  },
+  "dependencies": {
+    "@capacitor/android": "^8.6.2",
+    "@capacitor/core": "^8.6.2",
+    "express": "^5.1.0",
+    "marked": "^15.0.12",
+    "pdfjs-dist": "^4.10.38",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.6.2",
+    "@vitejs/plugin-react": "^4.3.4",
+    "vite": "^6.0.7"
+  }
+}

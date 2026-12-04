@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Capacitor 模板里 AppTheme 引用了这三个颜色，缺了会编译失败 -->
+    <color name="colorPrimary">#22503E</color>
+    <color name="colorPrimaryDark">#1A3E30</color>
+    <color name="colorAccent">#3F8168</color>
+
+    <!-- 启动屏底色，与 App 的纸张色一致，避免启动时白屏闪一下 -->
+    <color name="splash_background">#FBF7EE</color>
+</resources>

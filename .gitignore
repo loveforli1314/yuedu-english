@@ -1,0 +1,25 @@
+node_modules/
+dist/
+data/
+.workbuddy/
+*.log
+
+# 安卓构建产物与签名
+android/app/build/
+android/build/
+android/.gradle/
+android/local.properties
+android/keystore.properties
+android/keystore/
+发布/
+
+# pdf.js 运行时资源：由 scripts/sync-pdfjs-assets.mjs 从 node_modules 补齐
+public/cmaps/
+public/standard_fonts/
+
+# 书（体积大且有版权顾虑）：自行把 PDF 放进 books/ 即可
+books/*.pdf
+
+# 调试用的浏览器 profile
+.workbuddy/
+*.apk
