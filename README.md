@@ -19,6 +19,10 @@ React 18 · Vite 6 · pdf.js · Express 5 · Capacitor 8（安卓）
 
 ## 截图
 
+划词后右侧展开解析 —— **释义和音标先上屏，例句、搭配随后补进来**；底部直接收进单词本，带上原文那段话。
+
+![划词解析](docs/lookup.jpg)
+
 | 翻页到一半 | 手机划词 |
 | --- | --- |
 | ![翻页](docs/flip.jpg) | ![划词](docs/mobile-select.jpg) |
