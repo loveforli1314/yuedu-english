@@ -1,5 +1,5 @@
 import { getSettings } from './store.js';
-import { lookupMessages, safeJson } from '../shared/prompts.js';
+import { createCache, runLookup } from '../shared/lookup.js';
 
 export { planMessages, organizeMessages } from '../shared/prompts.js';
 
@@ -50,8 +50,14 @@ export async function chat(messages, { json = false, temperature = 0.3, maxToken
 }
 
 /** 流式，异步产出文本增量 */
-export async function* chatStream(messages, { temperature = 0.6, maxTokens = 2200 } = {}) {
-  const res = await request({ messages, stream: true, temperature, max_tokens: maxTokens });
+export async function* chatStream(messages, { temperature = 0.6, maxTokens = 2200, json = false } = {}) {
+  const res = await request({
+    messages,
+    stream: true,
+    temperature,
+    max_tokens: maxTokens,
+    ...(json ? { response_format: { type: 'json_object' } } : {}),
+  });
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
@@ -77,12 +83,9 @@ export async function* chatStream(messages, { temperature = 0.6, maxTokens = 220
   }
 }
 
-export async function lookup({ term, context, bookTitle }) {
-  const raw = await chat(lookupMessages({ term, context, bookTitle }), {
-    json: true,
-    temperature: 0.2,
-  });
-  const parsed = safeJson(raw);
-  if (!parsed) throw new Error('AI 返回格式无法解析，请重试');
-  return parsed;
+/** 释义缓存：同一个词回到同一句话再看，直接秒回，不烧 token */
+const lookupCache = createCache();
+
+export async function lookup({ term, context, bookTitle, onCore, onExtra }) {
+  return runLookup({ stream: chatStream, cache: lookupCache, term, context, bookTitle, onCore, onExtra });
 }

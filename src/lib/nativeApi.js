@@ -1,7 +1,8 @@
 // 安卓端（Capacitor）实现：没有 Node 后端，数据存本机 localStorage，AI 直连模型
 import { BUILTIN_BOOKS } from './booklist.js';
 import { putBookBytes, deleteBookBytes } from './bookStore.js';
-import { lookupMessages, planMessages, organizeMessages, safeJson } from '../../shared/prompts.js';
+import { createCache, runLookup } from '../../shared/lookup.js';
+import { planMessages, organizeMessages } from '../../shared/prompts.js';
 
 const K = {
   settings: 'yd.settings',
@@ -77,6 +78,14 @@ async function chat(messages, { json = false, temperature = 0.3, maxTokens = 120
   const data = await res.json();
   return data.choices?.[0]?.message?.content || '';
 }
+
+/** 把非流式的 chat 包成"一次性 yield 全文"，好和桌面端共用同一套执行器 */
+async function* chatOnce(messages, opts = {}) {
+  yield await chat(messages, opts);
+}
+
+/** 释义缓存：同一个词回到同一句话再看，秒回，不再烧 token */
+const lookupCache = createCache();
 
 export async function localStreamText(url, body, onDelta) {
   if (url.includes('/plan')) {
@@ -181,18 +190,22 @@ export const localApi = {
     return { ok: true, reply: reply.trim() };
   },
 
-  async lookup(body) {
-    const raw = await chat(
-      lookupMessages({
-        term: body.term,
-        context: body.context,
-        bookTitle: body.bookTitle,
-      }),
-      { json: true, temperature: 0.2 },
-    );
-    const result = safeJson(raw);
-    if (!result) throw new Error('AI 返回格式无法解析，请重试');
-    return { ok: true, result };
+  /**
+   * 手机上没有 Node 代理，直接把模型当流用 —— 但 CapacitorHttp 会接管 fetch，
+   * 拿不到可读的 ReadableStream，所以这里退成"一次性拿到全文"再交给同一个执行器：
+   * 两路并发和缓存照旧生效，只是少了逐字效果。
+   */
+  async lookup({ term, context, bookTitle, onCore, onExtra }) {
+    const { core, extra } = await runLookup({
+      stream: chatOnce,
+      cache: lookupCache,
+      term,
+      context,
+      bookTitle,
+      onCore,
+      onExtra,
+    });
+    return { core, extra, result: { ...core, ...extra } };
   },
 
   async addWord(payload) {

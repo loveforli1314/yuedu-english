@@ -267,17 +267,48 @@ app.delete('/api/plans/:id', (req, res) => {
   res.json({ ok: true });
 });
 
-/* ---------------- AI：划词解析 ---------------- */
+/* ---------------- AI：划词解析（SSE，边解析边推） ---------------- */
 
 app.post('/api/ai/lookup', async (req, res) => {
+  const { term, context, bookTitle } = req.body || {};
+  if (!term) return res.status(400).json({ error: 'term required' });
+
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+
+  let gone = false;
+  // 注意监听 res 而不是 req：Node 16+ 里 req 的 'close' 在请求体读完后就会触发，
+  // 挂错对象会让第一次 send 就被当成"客户端已断开"，前端什么也收不到
+  res.on('close', () => {
+    gone = true;
+  });
+  const send = (obj) => {
+    if (gone || res.writableEnded) return;
+    try {
+      res.write(`data: ${JSON.stringify(obj)}\n\n`);
+    } catch {
+      gone = true;
+    }
+  };
+
   try {
-    const { term, context, bookTitle } = req.body || {};
-    if (!term) return res.status(400).json({ error: 'term required' });
-    const result = await lookup({ term, context, bookTitle });
-    res.json({ ok: true, result });
+    // onCore 会在第一个字段写完时就被调用，用户这时已经能读到释义了
+    await lookup({
+      term,
+      context,
+      bookTitle,
+      onCore: (fields) => send({ type: 'core', fields }),
+      onExtra: (fields) => send({ type: 'extra', fields }),
+    });
+    send({ type: 'done' });
   } catch (err) {
-    res.status(400).json({ ok: false, message: err.message, code: err.code });
+    send({ type: 'error', message: err.message, code: err.code });
   }
+  send({ type: 'end' });
+  res.end();
 });
 
 /* ---------------- AI：流式（计划 / 整理） ---------------- */

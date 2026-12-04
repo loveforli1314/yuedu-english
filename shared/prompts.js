@@ -33,6 +33,53 @@ export function lookupMessages({ term, context, bookTitle }) {
   ];
 }
 
+/**
+ * 划词解析拆成"先用"和"后用"两段并发请求。
+ *
+ * 原因：一整份 JSON 有 8 个字段、两三百 token，按 30 tok/s 生成要五六秒，
+ * 用户盯着"解析中…"很久才看到第一个字。真正要先知道的是"这词在这句里啥意思"，
+ * 例句和搭配可以慢一拍。拆开后 core 只有一百来个 token，一两秒就能读完，
+ * 而且两边并发跑，总时长并没有比一次贵多少。
+ */
+const bookLead = ({ term, context, bookTitle }) =>
+  `我在精读英文《${bookTitle || 'Capital'}》（19 世纪政经著作，语言古旧）。
+【选中文本】${term}
+【上下文】${context || '（无）'}`;
+
+export function lookupCoreMessages({ term, context, bookTitle }) {
+  return [
+    {
+      role: 'system',
+      content: `${SYSTEM_BASE} 只输出 JSON 对象，不加解释、不加代码块标记。`,
+    },
+    {
+      role: 'user',
+      content: `${bookLead({ term, context, bookTitle })}
+
+只输出这 5 个字段（不要输出别的字段）：
+{"kind":"word 或 sentence","term":"词典形","phonetic":"英式音标如 /ˈvæljuː/","pos":"n. / v. / adj. / phrase","meaning":"在当前语境中的确切中文含义，30 字内"}
+
+选中内容是一句或更长时：kind 填 sentence，term/phonetic/pos 留空字符串，meaning 填整句中文翻译。`,
+    },
+  ];
+}
+
+export function lookupExtraMessages({ term, context, bookTitle }) {
+  return [
+    {
+      role: 'system',
+      content: `${SYSTEM_BASE} 只输出 JSON 对象，不加解释、不加代码块标记。`,
+    },
+    {
+      role: 'user',
+      content: `${bookLead({ term, context, bookTitle })}
+
+只输出这 4 个字段（不要输出别的字段）：
+{"literal":"字面基本义；若选中是句子，则填长难句的语法结构拆解","example":"一句体现该词学术/经济学用法的英文例句","example_zh":"例句中文翻译","collocations":"常见搭配或易混词辨析，中文，60 字内"}`,
+    },
+  ];
+}
+
 export function statsBlock(stats) {
   return `- 当前书目：《${stats.bookTitle}》，共 ${stats.totalPages} 页，已读到第 ${stats.currentPage} 页（进度 ${stats.percent}%）
 - 全库生词：${stats.totalWords} 个，已掌握 ${stats.mastered} 个，今日待复习 ${stats.dueToday} 个

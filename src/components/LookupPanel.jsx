@@ -30,9 +30,14 @@ export default function LookupPanel({
   const [adding, setAdding] = useState(false);
   const [added, setAdded] = useState(false);
 
-  const isSentence = result?.kind === 'sentence' || !result?.term;
+  // partial = 已经有字段到了、后面的还在路上，先把已有的显示出来
+  const ready = state === 'done' || state === 'partial';
+  const kind = result?.kind;
+  const isSentence = kind === 'sentence' || (kind !== 'word' && !result?.term);
   const title = result?.term || selection?.text || '';
   const inBook = existing || added;
+  // 释义一到就允许收藏，不用等例句和搭配 —— 缺的字段单词本里能再补
+  const canAdd = Boolean(result) && (state === 'done' || (state === 'partial' && result.meaning));
 
   const add = async () => {
     if (!result) return;
@@ -63,9 +68,9 @@ export default function LookupPanel({
           {state !== 'loading' && (
             <>
               <div className="word-title" style={{ wordBreak: 'break-word' }}>
-                {state === 'done' ? (isSentence ? '整句翻译' : title) : (selection?.text || '解析').slice(0, 60)}
+                {ready ? (isSentence ? '整句翻译' : title || '解析') : (selection?.text || '解析').slice(0, 60)}
               </div>
-              {!isSentence && (
+              {ready && !isSentence && (
                 <div className="word-phon">
                   <button
                     className="icon-btn"
@@ -81,6 +86,7 @@ export default function LookupPanel({
                       {result.pos}
                     </span>
                   )}
+                  {state === 'partial' && <span className="spin dark" style={{ marginLeft: 8 }} />}
                 </div>
               )}
             </>
@@ -117,7 +123,17 @@ export default function LookupPanel({
           </div>
         )}
 
-        {state === 'done' && result && (
+        {state === 'partial' && !result?.meaning && (
+          <div>
+            <div className="skeleton" style={{ width: '72%' }} />
+            <div className="skeleton" style={{ width: '46%' }} />
+            <p className="hint" style={{ marginTop: 12 }}>
+              释义马上出来…
+            </p>
+          </div>
+        )}
+
+        {ready && result && (result.meaning || state === 'done') && (
           <>
             <div className="field">
               <div className="field-label">{isSentence ? '整句翻译' : '在当前语境中'}</div>
@@ -173,18 +189,20 @@ export default function LookupPanel({
       </div>
 
       <div className="drawer-foot">
-        {state === 'done' && (
+        {canAdd && (
           <>
             <button className="btn primary" style={{ flex: 1 }} onClick={add} disabled={inBook || adding}>
               {adding ? <span className="spin" /> : null}
               {inBook ? '已在单词本' : '加入单词本'}
             </button>
-            <button className="btn ghost" onClick={onRetry} title="重新解析">
-              ↻
-            </button>
+            {state === 'done' && (
+              <button className="btn ghost" onClick={onRetry} title="重新解析">
+                ↻
+              </button>
+            )}
           </>
         )}
-        {state !== 'done' && (
+        {!canAdd && (
           <button className="btn" style={{ flex: 1, justifyContent: 'center' }} onClick={onClose}>
             关闭
           </button>

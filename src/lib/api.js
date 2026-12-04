@@ -21,11 +21,67 @@ const patch = (url, body) =>
   fetch(url, { method: 'PATCH', headers: H, body: JSON.stringify(body || {}) }).then(unwrap);
 const del = (url) => fetch(url, { method: 'DELETE' }).then(unwrap);
 
+/** 逐条读 SSE 里的 JSON 事件 */
+async function readSSE(res, onEvent) {
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let idx;
+    while ((idx = buffer.indexOf('\n\n')) >= 0) {
+      const raw = buffer.slice(0, idx);
+      buffer = buffer.slice(idx + 2);
+      const line = raw.split('\n').find((l) => l.startsWith('data:'));
+      if (!line) continue;
+      const payload = line.slice(5).trim();
+      if (!payload) continue;
+      try {
+        onEvent(JSON.parse(payload));
+      } catch {
+        /* 半截事件，丢掉等下一个 */
+      }
+    }
+  }
+}
+
 const httpApi = {
   state: () => fetch('/api/state').then(unwrap),
   saveSettings: (body) => post('/api/settings', body),
   testAI: () => post('/api/ai/test'),
-  lookup: (body) => post('/api/ai/lookup', body),
+  /**
+   * 划词解析：服务端会先推 core（释义/音标），再推 extra（例句/搭配）。
+   * 每收到一次就回调一次，界面因此能边解析边出字。
+   */
+  lookup: async ({ term, context, bookTitle, onCore, onExtra }) => {
+    const res = await fetch('/api/ai/lookup', {
+      method: 'POST',
+      headers: H,
+      body: JSON.stringify({ term, context, bookTitle }),
+    });
+    if (!res.ok || !res.body) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data.message || data.error || `请求失败（${res.status}）`);
+    }
+    let core = {};
+    let extra = {};
+    let failure = null;
+    await readSSE(res, (ev) => {
+      if (ev.type === 'core') {
+        core = { ...core, ...ev.fields };
+        onCore?.(core);
+      } else if (ev.type === 'extra') {
+        extra = { ...extra, ...ev.fields };
+        onExtra?.(extra);
+      } else if (ev.type === 'error') {
+        failure = new Error(ev.message || 'AI 解析失败');
+      }
+    });
+    if (failure) throw failure;
+    return { core, extra, result: { ...core, ...extra } };
+  },
   addWord: (body) => post('/api/words', body),
   updateWord: (id, body) => patch(`/api/words/${id}`, body),
   deleteWord: (id) => del(`/api/words/${id}`),

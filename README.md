@@ -30,7 +30,7 @@ React 18 · Vite 6 · pdf.js · Express 5 · Capacitor 8（安卓）
 | **阅读** | 横向翻书 / 上下滚动两种版式；单页与双页对开；50%–300% 缩放；进度自动保存 |
 | **导入** | 点「＋ 导入」或把 PDF 拖进窗口；自动数页数、加进书架，可在应用里移除 |
 | **划词** | 桌面原生选词、手机自建长按选词；整句也能选；系统右键菜单与安卓选择菜单都不会来抢 |
-| **AI 解析** | 语境义、音标、词性、字面义、例句、搭配辨析、原文上下文；SSE 流式输出 |
+| **AI 解析** | 语境义、音标、词性、字面义、例句、搭配辨析、原文上下文；**释义先上屏、例句后补** |
 | **单词本** | 待复习 / 新词 / 已掌握筛选，搜索含例句，SM-2 复习，卡片自测 |
 | **AI 规划** | 按每日时长和当前词汇量生成学习计划，可勾选打卡 |
 | **数据** | 全部存在本地 JSON，Key 不出本机；只有 AI 请求会联到 DeepSeek |
@@ -134,7 +134,13 @@ API Key 只写在本机 `data/settings.json`，不上传任何第三方；AI 请
 - 前端：React 18 + Vite，PDF 由 `pdfjs-dist` 渲染到 canvas；文本层用 `textContent` 自行定位（按 `item.width` 做 `scaleX` 校正），因此浏览器原生划词在 PDF 上可用。
 - 连续滚动用「前缀高度表 + 上下占位块」做虚拟化：每页高度已知（`pageHeight × scale`），只为可视窗口 ±2 页挂载 canvas，滚动条长度与位置始终准确。
 - 后端：Express 5，负责静态资源、JSON 存储与 DeepSeek 代理（避免浏览器跨域、也避免 Key 暴露在前端）。
-- AI：`deepseek-chat` 默认。解析走 JSON 模式，计划/整理走 SSE 流式输出。
+- AI：`deepseek-chat` 默认。计划/整理走 SSE 流式输出。
+- **划词解析为什么快**（`shared/lookup.js`，桌面与手机共用）：
+  - 一次解析拆成**两路并发**：`core` 只要 `kind/term/phonetic/pos/meaning`（一百多 token），`extra` 才要 `literal/example/example_zh/collocations`。整份 JSON 串行生成要五六秒，拆开后 core 一两秒就能读完。
+  - 两路都走流式，服务端**边收边把已经写完的 JSON 字段抠出来**推给前端（`extractFields` 支持半截字符串），所以释义是"一个字一个字"上屏的，例句和搭配随后补进来。
+  - `term + 上下文前 160 字` 命中进程内 LRU 缓存直接秒回；同一个词正在解析时再点一次会搭同一班车（in-flight 合并），不会烧两遍 token。
+  - 释义一到就能「加入单词本」，不等例句 —— 缺的字段之后在单词本里还能补。
+  - 手机上 `CapacitorHttp` 会接管 `fetch`、拿不到可读流，所以退成"一次性取全文"，但**两路并发和缓存策略完全一样**，仍然先出释义。
 - 提示词在 `server/ai.js`，可自行调整语气与输出结构。
 
 ## 已知边界
@@ -195,8 +201,9 @@ API Key 只写在本机 `data/settings.json`，不上传任何第三方；AI 请
 ### 已经有编好的 APK
 
 ```
-发布/悦读英语-1.1-导入PDF.apk   已签名 release，带界面导入，15 MB，装这个
-发布/悦读英语-1.0.apk           老版本（只能读打包进来的三本）
+发布/悦读英语-1.2-解析加速.apk   已签名 release，界面导入 + 解析提速，15 MB，装这个
+发布/悦读英语-1.1-导入PDF.apk   上一版（只能手动加书）
+发布/悦读英语-1.0.apk           最初版（只能读打包进来的三本）
 发布/悦读英语-1.0-debug.apk     调试版，出问题时用来抓 logcat
 ```
 
@@ -263,6 +270,7 @@ src/
   lib/          api.js（桌面走 Express、手机走 localStorage）/ wordSelect.js（手机自建划词）
                 bookStore.js（导入的 PDF 存 IndexedDB）/ importFile.js（导入流程：校验+数页+入库）
 server/         Express：静态资源 + JSON 存储 + DeepSeek 代理（提示词在 ai.js）
+shared/         prompts.js（提示词）/ lookup.js（两段并发解析 + 流式抠字段 + 缓存，两端共用）
 scripts/        copy-books（把书拷进 dist）/ sync-pdfjs-assets / apk（一条命令出包）
 android/        Capacitor 原生工程，用 Android Studio 可直接打开
 books/          放 PDF，不进仓库

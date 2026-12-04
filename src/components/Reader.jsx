@@ -616,30 +616,23 @@ export default function Reader({
     const s = target || sel;
     if (!s) return;
     setPeek(null);
-    setDrawer({ state: 'loading', sel: s });
+    setDrawer({ state: 'loading', sel: s, result: null });
+    // 释义和例句分两路并发，谁先到先显示；用引用比较挡住过期请求的回包
+    const patchResult = (fields) =>
+      setDrawer((d) => (d && d.sel === s ? { ...d, state: 'partial', result: { ...(d.result || {}), ...fields } } : d));
     try {
       const { result } = await api.lookup({
         term: s.text,
         context: s.context,
         bookTitle: book.title,
+        onCore: patchResult,
+        onExtra: patchResult,
       });
-      setDrawer({ state: 'done', result, sel: s });
+      setDrawer((d) => (d && d.sel === s ? { state: 'done', result, sel: s } : d));
     } catch (e) {
-      setDrawer({ state: 'error', message: e.message, sel: s });
+      setDrawer((d) => (d && d.sel === s ? { state: 'error', message: e.message, sel: s } : d));
     }
   };
-
-  /* 工具条宽度随选中文字变化，靠 -50% 居中很容易顶出屏幕，量完再夹一次 */
-  useLayoutEffect(() => {
-    if (!sel) return;
-    const el = popRef.current;
-    if (!el) return;
-    const half = el.offsetWidth / 2;
-    const vw = window.innerWidth;
-    const lo = 8 + half;
-    const hi = Math.max(lo, vw - 8 - half);
-    setPopLeft(Math.min(Math.max(sel.cx, lo), hi));
-  }, [sel]);
 
   /* 工具条宽度随选中文字变化，靠 -50% 居中很容易顶出屏幕，量完再夹一次 */
   useLayoutEffect(() => {
