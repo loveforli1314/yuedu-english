@@ -136,7 +136,8 @@ API Key 只写在本机 `data/settings.json`，不上传任何第三方；AI 请
 - 后端：Express 5，负责静态资源、JSON 存储与 DeepSeek 代理（避免浏览器跨域、也避免 Key 暴露在前端）。
 - AI：`deepseek-chat` 默认。计划/整理走 SSE 流式输出。
 - **划词解析为什么快**（`shared/lookup.js`，桌面与手机共用）：
-  - 一次解析拆成**两路并发**：`core` 只要 `kind/term/phonetic/pos/meaning`（一百多 token），`extra` 才要 `literal/example/example_zh/collocations`。整份 JSON 串行生成要五六秒，拆开后 core 一两秒就能读完。
+  - 一次解析拆成**两路并发**：`core` 只要 `kind/term/phonetic/pos/meaning`（一百多 token），`extra` 才要 `literal/example/example_zh/collocations`。整份 JSON 串行生成要 1.4–1.5 秒，拆开后 core 0.34–0.45 秒就能读完。
+  - **实测**（`deepseek-chat`，同一段《资本论》原文，各 3 次取中位数）：单词 1527ms → **445ms**（3.4×），整句 1428ms → **338ms**（4.2×）；例句搭配全齐的时刻，单词场景反而比原来快（1108ms），整句场景基本持平（1505ms）。
   - 两路都走流式，服务端**边收边把已经写完的 JSON 字段抠出来**推给前端（`extractFields` 支持半截字符串），所以释义是"一个字一个字"上屏的，例句和搭配随后补进来。
   - `term + 上下文前 160 字` 命中进程内 LRU 缓存直接秒回；同一个词正在解析时再点一次会搭同一班车（in-flight 合并），不会烧两遍 token。
   - 释义一到就能「加入单词本」，不等例句 —— 缺的字段之后在单词本里还能补。
