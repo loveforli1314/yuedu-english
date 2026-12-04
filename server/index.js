@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { read, write, getSettings, DEFAULT_SETTINGS, listBooks, saveBookMeta, BOOKS_DIR } from './store.js';
+import { read, write, getSettings, DEFAULT_SETTINGS, listBooks, saveBookMeta, importBookBuffer, deleteImportedBook, BOOKS_DIR } from './store.js';
 import { lookup, planMessages, organizeMessages, chatStream, chat } from './ai.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -64,6 +64,56 @@ app.post('/api/ai/test', async (req, res) => {
 });
 
 /* ---------------- 书目 / 进度 ---------------- */
+
+/**
+ * 导入 PDF：前端把文件当二进制原样 POST 过来。
+ * 用 express.raw 而不是 multipart，省掉一个依赖；文件名走 header，
+ * 中文名先 encodeURIComponent，否则 header 里的原始字节会被当成 latin1 搞乱。
+ */
+app.post(
+  '/api/books/import',
+  express.raw({ type: ['application/pdf', 'application/octet-stream'], limit: '300mb' }),
+  (req, res) => {
+    const buf = Buffer.isBuffer(req.body) ? req.body : null;
+    if (!buf || !buf.length) {
+      return res.status(400).json({ ok: false, message: '没有收到文件内容' });
+    }
+    // %PDF- 的魔数：靠 Content-Type 判断不可靠，直接看文件头
+    if (buf.slice(0, 5).toString('latin1') !== '%PDF-') {
+      return res.status(400).json({ ok: false, message: '这个文件不是 PDF' });
+    }
+    try {
+      let name = 'book.pdf';
+      const raw = req.get('x-file-name');
+      if (raw) {
+        try {
+          name = decodeURIComponent(raw);
+        } catch {
+          name = raw;
+        }
+      }
+      const pages = Number(req.get('x-book-pages')) || 0;
+      const book = importBookBuffer(buf, name, { pages });
+      res.json({ ok: true, book });
+    } catch (err) {
+      res.status(500).json({ ok: false, message: `保存失败：${err.message}` });
+    }
+  },
+);
+
+app.delete('/api/books/:id', (req, res) => {
+  const book = listBooks().find((b) => b.id === req.params.id);
+  if (!book) return res.status(404).json({ ok: false, message: '这本书不在书架上' });
+  if (!book.imported) {
+    return res.status(400).json({ ok: false, message: '内置书请直接在 books 文件夹里删' });
+  }
+  try {
+    deleteImportedBook(book.id);
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ ok: false, message: `删除失败：${err.message}` });
+  }
+});
 
 app.post('/api/progress', (req, res) => {
   const { bookId, page, pages } = req.body || {};

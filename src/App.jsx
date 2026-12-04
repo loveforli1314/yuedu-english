@@ -4,6 +4,7 @@ import Notebook from './components/Notebook.jsx';
 import PlanView from './components/PlanView.jsx';
 import Settings from './components/Settings.jsx';
 import { api } from './lib/api.js';
+import { importPdfFile, splitFiles } from './lib/importFile.js';
 
 export default function App() {
   const [booted, setBooted] = useState(false);
@@ -22,6 +23,10 @@ export default function App() {
   const [organizeNonce, setOrganizeNonce] = useState(0);
   const [planMode, setPlanMode] = useState('plan');
   const toastTimer = useRef(null);
+  const fileRef = useRef(null);
+  const [importing, setImporting] = useState('');
+  const [dragging, setDragging] = useState(false);
+  const dragDepth = useRef(0);
 
   const showToast = useCallback((msg, isErr = false) => {
     setToast({ msg, isErr });
@@ -146,8 +151,115 @@ export default function App() {
     setOrganizeNonce(Date.now());
   };
 
+  const openBook = useCallback((b) => {
+    if (!b) return;
+    setBookId(b.id);
+    setPage(b.lastPage || 1);
+    setTotalPages(b.pages || 0);
+    setTab('reader');
+    setJump({ page: b.lastPage || 1, nonce: Date.now() });
+  }, []);
+
+  /** 选文件 / 拖文件都走这里：逐个导入，失败一个不影响后面 */
+  const importFiles = useCallback(
+    async (fileList) => {
+      const { pdfs, others } = splitFiles(fileList);
+      if (!pdfs.length) {
+        showToast(others.length ? '只能导入 PDF 文件' : '没有选到文件', true);
+        return;
+      }
+      if (others.length) showToast(`跳过了 ${others.length} 个非 PDF 文件`, true);
+
+      const added = [];
+      for (let i = 0; i < pdfs.length; i++) {
+        const tail = pdfs.length > 1 ? `（${i + 1}/${pdfs.length}）` : '';
+        try {
+          const book = await importPdfFile(pdfs[i], (step) => {
+            setImporting(step);
+            showToast(step + tail);
+          });
+          added.push(book);
+          setBooks((prev) => [book, ...prev.filter((b) => b.id !== book.id)]);
+        } catch (e) {
+          showToast(e.message || '导入失败', true);
+        }
+      }
+      setImporting('');
+      if (added.length) {
+        const last = added[added.length - 1];
+        openBook({ ...last, lastPage: 1 });
+        showToast(`已导入《${last.title}》${last.pages ? ` · 共 ${last.pages} 页` : ''}`);
+      }
+    },
+    [openBook, showToast],
+  );
+
+  const removeBook = useCallback(async () => {
+    if (!book?.imported) return;
+    const ok = window.confirm(`从书架移除《${book.title}》？\nPDF 文件会一起删掉，单词本里的记录保留。`);
+    if (!ok) return;
+    try {
+      await api.deleteBook(book.id);
+      const rest = books.filter((b) => b.id !== book.id);
+      setBooks(rest);
+      if (rest.length) openBook(rest[0]);
+      else {
+        setBookId(null);
+        setPage(1);
+        setTotalPages(0);
+      }
+      showToast('已从书架移除');
+    } catch (e) {
+      showToast(e.message || '删除失败', true);
+    }
+  }, [book, books, openBook, showToast]);
+
+  /* 拖拽导入：用计数器而不是布尔，否则从子元素上划过就会误关 */
+  const hasFiles = (e) => Array.from(e.dataTransfer?.types || []).includes('Files');
+  const onDragEnter = (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    dragDepth.current += 1;
+    setDragging(true);
+  };
+  const onDragOver = (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  };
+  const onDragLeave = () => {
+    dragDepth.current = Math.max(0, dragDepth.current - 1);
+    if (!dragDepth.current) setDragging(false);
+  };
+  const onDrop = (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    dragDepth.current = 0;
+    setDragging(false);
+    importFiles(e.dataTransfer.files);
+  };
+
   return (
-    <div className="app">
+    <div
+      className="app"
+      onDragEnter={onDragEnter}
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
+    >
+      <input
+        ref={fileRef}
+        type="file"
+        accept="application/pdf,.pdf"
+        multiple
+        hidden
+        onChange={(e) => {
+          // 先拷成数组：input.value='' 会把这张活 FileList 一起清空
+          const files = Array.from(e.target.files || []);
+          e.target.value = ''; // 清掉，否则同一个文件选第二次不触发 change
+          importFiles(files);
+        }}
+      />
       <header className="topbar">
         <div className="brand">
           <div className="brand-mark">悦</div>
@@ -177,12 +289,7 @@ export default function App() {
             <select
               className="book-select"
               value={book?.id || ''}
-              onChange={(e) => {
-                const b = books.find((x) => x.id === e.target.value);
-                setBookId(e.target.value);
-                setPage(b?.lastPage || 1);
-                setJump({ page: b?.lastPage || 1, nonce: Date.now() });
-              }}
+              onChange={(e) => openBook(books.find((x) => x.id === e.target.value))}
             >
               {books.map((b) => (
                 <option key={b.id} value={b.id}>
@@ -192,6 +299,21 @@ export default function App() {
             </select>
           )}
           {tab === 'reader' && (
+            <button
+              className="btn small"
+              onClick={() => fileRef.current?.click()}
+              disabled={Boolean(importing)}
+              title="导入本机的 PDF"
+            >
+              {importing ? '导入中…' : '＋ 导入'}
+            </button>
+          )}
+          {tab === 'reader' && book?.imported && !importing && (
+            <button className="icon-btn" title="从书架移除这本书" onClick={removeBook}>
+              ✕
+            </button>
+          )}
+          {tab === 'reader' && book && (
             <span className="hint" style={{ whiteSpace: 'nowrap' }}>
               读到 {page} 页 · {totalPages ? Math.round((page / totalPages) * 100) : 0}%
             </span>
@@ -235,9 +357,19 @@ export default function App() {
           <div className="empty" style={{ height: '60vh' }}>
             <div className="big">📚</div>
             <div>
-              books 文件夹里没有 PDF。
+              书架还是空的。
               <br />
-              把英文书放进去，重启程序即可。
+              把英文 PDF 拖进窗口，或者点下面的按钮选一个。
+            </div>
+            <button
+              className="btn primary"
+              onClick={() => fileRef.current?.click()}
+              disabled={Boolean(importing)}
+            >
+              {importing ? importing : '＋ 导入 PDF'}
+            </button>
+            <div className="hint" style={{ fontSize: 12 }}>
+              导入的书会留在这台设备上，下次打开自动回到书架
             </div>
           </div>
         </div>
@@ -275,6 +407,18 @@ export default function App() {
 
       {settingsOpen && (
         <Settings settings={settings} onClose={() => setSettingsOpen(false)} onSave={saveSettings} />
+      )}
+
+      {dragging && (
+        <div className="drop-veil">
+          <div className="drop-card">
+            <div className="drop-icon">📥</div>
+            松手就加入书架
+            <div className="hint" style={{ fontSize: 12 }}>
+              支持一次拖入多个 PDF
+            </div>
+          </div>
+        </div>
       )}
 
       {toast && <div className={`toast ${toast.isErr ? 'err' : ''}`}>{toast.msg}</div>}

@@ -5,6 +5,7 @@ import PdfPage from './PdfPage.jsx';
 import BookFlip from './BookFlip.jsx';
 import LookupPanel from './LookupPanel.jsx';
 import { api, isNative } from '../lib/api.js';
+import { getBookBytes } from '../lib/bookStore.js';
 import { rangeText, unionRange, wordRangeAt } from '../lib/wordSelect.js';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
@@ -116,11 +117,19 @@ export default function Reader({
       standardFontDataUrl: '/standard_fonts/',
     };
     const fileUrl = `/books/${encodeURIComponent(book.file)}`;
+    // 安卓端导入的书正文在 IndexedDB 里，没有 URL 可取
+    const fromLib = isNative && book.source === 'import';
     let task = null;
 
     // 安卓 WebView 对本地资源的 Range 请求支持不稳，整包读成 ArrayBuffer 更保险
     (async () => {
-      if (isNative) {
+      if (fromLib) {
+        const saved = await getBookBytes(book.id);
+        if (!saved || !saved.length) {
+          throw new Error('这本书的正文找不到了，可能被系统清理过，请重新导入一次');
+        }
+        task = pdfjsLib.getDocument({ data: new Uint8Array(saved), ...docOpts });
+      } else if (isNative) {
         const res = await fetch(fileUrl);
         if (!res.ok) throw new Error(`书籍读取失败（${res.status}）`);
         const buf = new Uint8Array(await res.arrayBuffer());

@@ -36,6 +36,18 @@ const httpApi = {
   savePlan: (body) => post('/api/plans', body),
   updatePlan: (id, body) => patch(`/api/plans/${id}`, body),
   deletePlan: (id) => del(`/api/plans/${id}`),
+  /** 中文书名放 header 里必须先转义，否则 fetch 会拒绝非 ASCII 头 */
+  importBook: ({ name, pages, bytes }) =>
+    fetch('/api/books/import', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/pdf',
+        'X-File-Name': encodeURIComponent(name || 'book.pdf'),
+        'X-Book-Pages': String(pages || 0),
+      },
+      body: bytes,
+    }).then(unwrap),
+  deleteBook: (id) => del(`/api/books/${encodeURIComponent(id)}`),
 };
 
 /** 桌面版与安卓版共用的门面 */

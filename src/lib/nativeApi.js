@@ -1,5 +1,6 @@
 // 安卓端（Capacitor）实现：没有 Node 后端，数据存本机 localStorage，AI 直连模型
 import { BUILTIN_BOOKS } from './booklist.js';
+import { putBookBytes, deleteBookBytes } from './bookStore.js';
 import { lookupMessages, planMessages, organizeMessages, safeJson } from '../../shared/prompts.js';
 
 const K = {
@@ -8,6 +9,7 @@ const K = {
   highlights: 'yd.highlights',
   plans: 'yd.plans',
   books: 'yd.books',
+  imported: 'yd.imported',
 };
 
 const DEFAULT_SETTINGS = {
@@ -121,11 +123,20 @@ export async function localStreamText(url, body, onDelta) {
 
 function localBooks() {
   const progress = read(K.books, {});
-  return BUILTIN_BOOKS.map((b) => ({
+  const imported = read(K.imported, []).map((b) => ({
+    ...b,
+    source: 'import', // 正文在 IndexedDB 里，读取方式和内置书不同
+    imported: true,
+    size: b.size || 0,
+    lastPage: progress[b.id]?.lastPage || 1,
+    updatedAt: progress[b.id]?.updatedAt || b.createdAt || null,
+  }));
+  const builtin = BUILTIN_BOOKS.map((b) => ({
     ...b,
     lastPage: progress[b.id]?.lastPage || 1,
     updatedAt: progress[b.id]?.updatedAt || null,
   }));
+  return [...imported, ...builtin];
 }
 
 export const localApi = {
@@ -291,6 +302,43 @@ export const localApi = {
       updatedAt: new Date().toISOString(),
     };
     write(K.books, map);
+    return { ok: true };
+  },
+
+  /** 正文进 IndexedDB，元数据进 localStorage：几十兆的书塞不进 localStorage */
+  async importBook({ name, pages, bytes }) {
+    const stem = String(name || '').replace(/\.pdf$/i, '').trim().slice(0, 80) || 'book';
+    const used = new Set(localBooks().map((b) => b.id));
+    let id = stem;
+    let i = 2;
+    while (used.has(id)) id = `${stem} (${i++})`;
+    await putBookBytes(id, bytes);
+    const list = read(K.imported, []);
+    const book = {
+      id,
+      file: `${id}.pdf`,
+      // 重名会加序号，书名用 id 才不会出现两条同名书目
+      title: id,
+      pages: Number(pages) || 0,
+      size: bytes.length || 0,
+      createdAt: new Date().toISOString(),
+    };
+    list.unshift(book);
+    write(K.imported, list);
+    return { ok: true, book: { ...book, source: 'import', imported: true, lastPage: 1 } };
+  },
+
+  async deleteBook(id) {
+    const list = read(K.imported, []);
+    if (!list.some((b) => b.id === id)) throw new Error('内置书不在可删除范围内');
+    await deleteBookBytes(id);
+    write(
+      K.imported,
+      list.filter((b) => b.id !== id),
+    );
+    const progress = read(K.books, {});
+    delete progress[id];
+    write(K.books, progress);
     return { ok: true };
   },
 

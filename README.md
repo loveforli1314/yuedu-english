@@ -28,6 +28,7 @@ React 18 · Vite 6 · pdf.js · Express 5 · Capacitor 8（安卓）
 | | |
 | --- | --- |
 | **阅读** | 横向翻书 / 上下滚动两种版式；单页与双页对开；50%–300% 缩放；进度自动保存 |
+| **导入** | 点「＋ 导入」或把 PDF 拖进窗口；自动数页数、加进书架，可在应用里移除 |
 | **划词** | 桌面原生选词、手机自建长按选词；整句也能选；系统右键菜单与安卓选择菜单都不会来抢 |
 | **AI 解析** | 语境义、音标、词性、字面义、例句、搭配辨析、原文上下文；SSE 流式输出 |
 | **单词本** | 待复习 / 新词 / 已掌握筛选，搜索含例句，SM-2 复习，卡片自测 |
@@ -42,13 +43,10 @@ React 18 · Vite 6 · pdf.js · Express 5 · Capacitor 8（安卓）
 npm install          # 会顺带把 pdf.js 的 cMap / 标准字体同步到 public/
 ```
 
-**放书**：仓库里没有 PDF（体积大，也避免版权问题）。把你的英文 PDF 放进 `books/`：
+**放书**：仓库里没有 PDF（体积大，也避免版权问题）。两种都行：
 
-```bash
-cp ~/Downloads/some-book.pdf books/
-```
-
-再按 `src/lib/booklist.js` 里的格式加一条记录（`id` / `file` / `title` / `pages`），重启后就会出现在右上角的书目下拉框里。
+- **界面导入（推荐）**：跑起来后点右上角 **「＋ 导入」**，或者直接把 PDF **拖进窗口**。会先数一遍页数，然后加进书架并直接打开；一次选多个也可以。桌面版落盘到 `books/` 目录，安卓版存进设备本地（IndexedDB），重开应用还在。导入的书在下拉框里选中后，右侧会出现 `✕` 可以从书架移除（连文件一起删）。
+- **手动放**：把 PDF 丢进 `books/`，重启程序就出现在下拉框里（安卓版还要在 `src/lib/booklist.js` 里加一条记录，见「换书 / 加书」）。
 
 **跑起来**：
 
@@ -120,7 +118,7 @@ Windows 上也可以直接双击 **`启动悦读英语.bat`**。
 
 | 位置                     | 内容                   |
 | ---------------------- | -------------------- |
-| `books/`               | 放 PDF，重启后自动出现在书目下拉框  |
+| `books/`               | 书架：界面导入的 PDF 和手动丢进来的都在这里（安卓版无此目录，书在身上）  |
 | `data/settings.json`   | API Key、接口地址、模型、每日时长 |
 | `data/words.json`      | 单词本（含复习进度）           |
 | `data/highlights.json` | 页面标记（归一化坐标，缩放后仍对齐）   |
@@ -142,6 +140,7 @@ API Key 只写在本机 `data/settings.json`，不上传任何第三方；AI 请
 ## 已知边界
 
 - 只支持带文本层的 PDF；纯扫描件需要先 OCR。
+- 导入的单个 PDF 上限 300 MB（几百页的书通常 5–50 MB）；手机上存多少本取决于剩余空间。
 - 单词本几条数据用 JSON 存储，几千词规模无压力；上万词建议换 SQLite。
 - AI 解析结果是参考，专有术语（如 value / labour-power）以权威译本为准。
 
@@ -165,6 +164,7 @@ API Key 只写在本机 `data/settings.json`，不上传任何第三方；AI 请
 - **数据层**：安卓上没有 Node 后端，`src/lib/nativeApi.js` 用 `localStorage` 实现同一套接口，前端代码零改动（`src/lib/api.js` 按 `window.Capacitor` 自动切换）。
 - **AI 请求**：手机上直接 `fetch` DeepSeek（桌面是本地 Node 代理）。Key 存在应用私有存储里，不随安装包分发。
 - **PDF 载入**：手机走 `fetch → ArrayBuffer → pdfjs` 而不是 Range 请求，避开 WebView 对本地资源分段读取的兼容问题。
+- **导入的书存哪**：安卓没有可写的文件目录，PDF 字节放 **IndexedDB**（`localStorage` 只有几 MB，一本书就爆），书名/页数/进度这类小数据仍走 `localStorage`。`Reader` 靠 `book.source === 'import'` 判断该从 IndexedDB 取还是照旧走 `/books/`；桌面版导入就是往 `books/` 写文件，没有额外介质。
 - **划词**：桌面用浏览器的原生选区（`mouseup` 时读 `window.getSelection()`）。触屏**不用**原生选区 —— 安卓一有选区就弹自己的浮动菜单，JS 关不掉；所以触屏下设 `user-select: none`，改用 `src/lib/wordSelect.js` 自己算 Range：长按锁住手指下的单词，拖动按 `wordAt` 合并成一段，高亮用 `.sel-preview` 画。Range 不进 `window.getSelection()`，系统就不会弹菜单。轻点仍走原来的「点高亮看释义」。
 - **留白**：窄屏把左右留白从 80px 收到 18px，页面才能真正铺满手机宽度。
 - **翻页**：桌面和手机共用 `BookFlip`（3D 翻纸 + 跟手拖动）。手机单指横向拖动翻页，放大后单指改为平移；鼠标从文字上拖仍是划词，从页边空白拖才翻页。
@@ -243,7 +243,9 @@ PROPS
 
 ### 换书 / 加书
 
-把 PDF 放进 `books/`，改 `src/lib/booklist.js` 里的条目（`id` / `file` / `title` / `pages`），再跑一次 `npm run android`。`pages` 填错不影响打开，只是页码进度条百分比会不准。
+**装好的 APK 里直接加**：点右上角「＋ 导入」选手机里的 PDF，或者把文件拖进窗口 —— 书会存进应用私有存储（IndexedDB），重启还在，不用重装。选中它后右侧 `✕` 可以移除。
+
+**想换掉打进包里的那三本**：把 PDF 放进 `books/`，改 `src/lib/booklist.js` 里的条目（`id` / `file` / `title` / `pages`），再跑一次 `npm run android`。`pages` 填错不影响打开，只是页码进度条百分比会不准。
 
 ### 图标与启动图
 
@@ -258,6 +260,7 @@ src/
   components/   Reader（阅读器）/ BookFlip（翻书动画）/ PdfPage（单页渲染）
                 Notebook（单词本）/ PlanView（AI 规划）/ LookupPanel（解析抽屉）
   lib/          api.js（桌面走 Express、手机走 localStorage）/ wordSelect.js（手机自建划词）
+                bookStore.js（导入的 PDF 存 IndexedDB）/ importFile.js（导入流程：校验+数页+入库）
 server/         Express：静态资源 + JSON 存储 + DeepSeek 代理（提示词在 ai.js）
 scripts/        copy-books（把书拷进 dist）/ sync-pdfjs-assets / apk（一条命令出包）
 android/        Capacitor 原生工程，用 Android Studio 可直接打开
